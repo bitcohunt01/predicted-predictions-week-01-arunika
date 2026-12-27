@@ -193,8 +193,16 @@ def find_contracts(symbols):
                         ends = datetime.fromisoformat(
                             market["endDate"].replace("Z", "+00:00")
                         ).timestamp()
+                    # Gamma carries the book top; the clob books endpoint
+                    # times out on multi-token calls from this machine.
+                    bid = market.get("bestBid")
+                    ask = market.get("bestAsk")
+                    if side == "NO" and bid is not None and ask is not None:
+                        bid, ask = 1.0 - float(ask), 1.0 - float(bid)
                     found[symbol] = {
                         "token": token, "ends_at": ends,
+                        "bid": float(bid) if bid is not None else None,
+                        "ask": float(ask) if ask is not None else None,
                         "volume": float(market.get("volume24hr") or 0.0)}
         if len(markets) < 100 or len(found) == len(wanted):
             break
@@ -325,13 +333,11 @@ class Bot:
                      if c["ends_at"] > race_end + 86400}
         ordered = sorted(contracts.items(),
                          key=lambda kv: -kv[1]["volume"])
-        books = fetch_books([c["token"] for _, c in ordered])
         picks = []
         for symbol, contract in ordered:
-            book = books.get(contract["token"])
-            if not book:
+            bid, ask = contract.get("bid"), contract.get("ask")
+            if bid is None or ask is None:
                 continue
-            bid, ask = book
             mid = (bid + ask) / 2.0
             if PICK_MIN_PRICE <= mid <= PICK_MAX_PRICE \
                     and ask - bid <= PICK_MAX_SPREAD:
@@ -343,14 +349,14 @@ class Bot:
         return picks
 
     def prices(self, symbols):
-        unknown = [s for s in symbols if s not in self.tokens]
-        if unknown:
-            for symbol, contract in find_contracts(unknown).items():
-                self.tokens[symbol] = contract["token"]
-        books = fetch_books([self.tokens[s] for s in symbols
-                             if s in self.tokens])
-        return {s: sum(books[self.tokens[s]]) / 2.0 for s in symbols
-                if self.tokens.get(s) in books}
+        """Mid prices from gamma's book top, refreshed every cycle."""
+        out = {}
+        for symbol, contract in find_contracts(symbols).items():
+            self.tokens[symbol] = contract["token"]
+            bid, ask = contract.get("bid"), contract.get("ask")
+            if bid is not None and ask is not None and ask > bid > 0:
+                out[symbol] = (bid + ask) / 2.0
+        return out
 
     def ensure_fills(self, picks, price_map):
         """Minimum-size round trips until tagged fills clear the gate.
