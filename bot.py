@@ -202,14 +202,20 @@ def find_contracts(symbols):
 
 
 def fetch_books(tokens):
-    if not tokens:
-        return {}
+    """Best bid/ask per token, batched: one 50-token books call times out."""
     books = {}
-    for doc in fetch_json(CLOB, [{"token_id": t} for t in tokens]):
-        bids = [float(x["price"]) for x in doc.get("bids") or []]
-        asks = [float(x["price"]) for x in doc.get("asks") or []]
-        if bids and asks:
-            books[doc["asset_id"]] = (max(bids), min(asks))
+    for start in range(0, len(tokens), 10):
+        batch = tokens[start:start + 10]
+        try:
+            docs = fetch_json(CLOB, [{"token_id": t} for t in batch])
+        except Exception as exc:
+            log("books batch failed: %s" % exc)
+            continue
+        for doc in docs:
+            bids = [float(x["price"]) for x in doc.get("bids") or []]
+            asks = [float(x["price"]) for x in doc.get("asks") or []]
+            if bids and asks:
+                books[doc["asset_id"]] = (max(bids), min(asks))
     return books
 
 
