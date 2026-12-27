@@ -20,6 +20,7 @@ import json
 import math
 import os
 import re
+import subprocess
 import time
 import urllib.error
 import urllib.request
@@ -85,8 +86,25 @@ class Venue:
                     raise RuntimeError(last)
             except Exception as exc:
                 last = "%s %s: %s" % (type(exc).__name__, path, exc)
+                # Large chunked GETs (the instruments list) truncate
+                # under urllib on this edge; curl reads them whole.
+                if method == "GET" and "IncompleteRead" in last:
+                    try:
+                        return 200, self.curl_get(path)
+                    except Exception as curl_exc:
+                        last = "curl %s: %s" % (path, curl_exc)
             time.sleep(3 * (attempt + 1))
         raise RuntimeError(last or ("call failed: " + path))
+
+    def curl_get(self, path):
+        result = subprocess.run(
+            ["curl", "-s", "--http1.1", "--max-time", "60",
+             "-H", "Authorization: Bearer " + self.api_key,
+             "-H", "User-Agent: " + UA, API + path],
+            capture_output=True, text=True, timeout=70)
+        if result.returncode != 0 or not result.stdout:
+            raise RuntimeError("curl exit %s" % result.returncode)
+        return json.loads(result.stdout)
 
     def account(self):
         return self.call("GET", "/v1/account")[1]
